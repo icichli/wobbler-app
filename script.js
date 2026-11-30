@@ -3467,7 +3467,7 @@ document.addEventListener('DOMContentLoaded', () => {
     itemsData = templateItems[itemsKey] || templateItems.alaska_dots;
     renderItemsListInputs();
     updatePreview();
-    if (typeof refitActiveTitle === 'function') refitActiveTitle(true);
+    if (typeof refitActiveTitle === 'function') refitActiveTitle(false);
 
     // 6) Подсветить карточку активного шаблона в панели слева.
     document.querySelectorAll('.preset-card').forEach(c => c.classList.remove('active'));
@@ -11500,12 +11500,16 @@ document.addEventListener('DOMContentLoaded', () => {
         syncTitleSizePreview();
       }
     } else {
+      if (!force && templateFonts && templateFonts.titleSizeManual) {
+        updatePreview();
+        return;
+      }
       const fit = fitTitleSize(inputTitle ? inputTitle.value : '', family, weight);
       if (fit != null) {
         // Пишем в модель: слайдер/рендер синхронизирует updatePreview, а модель
         // остаётся источником истины (DOM-запись тоже «запекалась» бы при
         // следующей правке шрифтового контрола).
-        templateFonts = Object.assign({}, templateFonts, { titleSize: fit });
+        templateFonts = Object.assign({}, templateFonts, { titleSize: fit, titleSizeManual: false });
         if (titleSize) titleSize.value = String(fit);
         if (titleSizeVal) titleSizeVal.textContent = String(fit);
         syncTitleSizePreview();
@@ -11563,7 +11567,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const weight = (templateFonts && templateFonts.titleWeight) || (titleWeight ? titleWeight.value : '800');
       itemsData.forEach((it, idx) => {
         if (!it) return;
-        delete it.titleSizeManual;
+        // При автоматическом переподгоне (смена шаблона, titleOnly === true) уважаем
+        // вручную заданный пользователем кегль; сбрасываем только при явном клике «Подогнать».
+        if (titleOnly === true && it.titleSizeManual) return;
+        if (titleOnly !== true) delete it.titleSizeManual;
         const fit = fitTitleSize(it.title, family, weight, idx);
         if (fit == null) return;
         it.titleSize = fit;
@@ -11574,9 +11581,11 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
       const family = titleFont ? titleFont.value : '';
       const weight = (templateFonts && templateFonts.titleWeight) || (titleWeight ? titleWeight.value : '800');
-      const fit = fitTitleSize(inputTitle ? inputTitle.value : '', family, weight);
-      if (fit != null) {
-        templateFonts = Object.assign({}, templateFonts, { titleSize: fit });
+      if (titleOnly !== true || !(templateFonts && templateFonts.titleSizeManual)) {
+        const fit = fitTitleSize(inputTitle ? inputTitle.value : '', family, weight);
+        if (fit != null) {
+          templateFonts = Object.assign({}, templateFonts, { titleSize: fit, titleSizeManual: false });
+        }
       }
     }
 
@@ -12457,10 +12466,10 @@ document.addEventListener('DOMContentLoaded', () => {
       tElem.style.fontFamily = fontOf(item, 'titleFont', tf.titleFont);
       tElem.style.color = fontOf(item, 'titleColor', isYellowCard ? '#000000' : tf.titleColor);
       let calcTitleSize = null;
-      if (item && item.titleSize != null && item.titleSize !== '') {
-        calcTitleSize = item.titleSize;
-      } else if (item && item.fonts && item.fonts.titleSize != null) {
+      if (item && item.fonts && item.fonts.titleSize != null && item.fonts.titleSize !== '') {
         calcTitleSize = item.fonts.titleSize;
+      } else if (item && item.titleSize != null && item.titleSize !== '') {
+        calcTitleSize = item.titleSize;
       } else {
         calcTitleSize = fitTitleSizeForPreset(item ? item.title : '', ctx, item) || tf.titleSize || 13;
       }
@@ -14109,6 +14118,9 @@ document.addEventListener('DOMContentLoaded', () => {
       return null;
     }
 
+    container._transformBoxGetItem = getItem;
+    container._transformBoxOnUpdate = onUpdate;
+
     if (container._transformBoxController) {
       container._transformBoxController.update();
       return container._transformBoxController;
@@ -14140,7 +14152,13 @@ document.addEventListener('DOMContentLoaded', () => {
     let hideTimer = null;
 
     function getCurrentItem() {
-      return typeof getItem === 'function' ? getItem() : getItem;
+      const fn = container._transformBoxGetItem;
+      return typeof fn === 'function' ? fn() : fn;
+    }
+
+    function notifyUpdate(action, val) {
+      const fn = container._transformBoxOnUpdate;
+      if (typeof fn === 'function') fn(action, val);
     }
 
     function updateBoxPosition() {
@@ -14299,9 +14317,7 @@ document.addEventListener('DOMContentLoaded', () => {
           updateBoxPosition();
           syncToWobblerPreview(item, currentTarget);
 
-          if (typeof onUpdate === 'function') {
-            onUpdate('drag', newScale);
-          }
+          notifyUpdate('drag', newScale);
         }
 
         function onUp(ev) {
@@ -14317,9 +14333,7 @@ document.addEventListener('DOMContentLoaded', () => {
           document.body.style.userSelect = '';
 
           scheduleSessionSave();
-          if (typeof onUpdate === 'function') {
-            onUpdate('done');
-          }
+          notifyUpdate('done');
           updateBoxPosition();
         }
 
@@ -14340,7 +14354,7 @@ document.addEventListener('DOMContentLoaded', () => {
         applyTransformDirect(targetNode, item, currentTarget);
         syncToWobblerPreview(item, currentTarget);
         scheduleSessionSave();
-        if (typeof onUpdate === 'function') onUpdate('done');
+        notifyUpdate('done');
         updateBoxPosition();
       }
       handleE.addEventListener('dblclick', doResetScale);
@@ -14385,10 +14399,24 @@ document.addEventListener('DOMContentLoaded', () => {
           if (currentTarget === 'title') {
             item.titleSize = newPt;
             item.titleSizeManual = true;
+            if (!item.fonts) item.fonts = Object.assign({}, templateFonts || {});
+            item.fonts.titleSize = newPt;
+            item.fontsCustomized = true;
+            const isMulti = isMultiModeNow();
+            const isActiveItem = (targetNode === previewTitle) || !isMulti || (itemsData[activePreviewIndex] === item);
+            if (!isMulti || fontApplyMode === 'template') {
+              if (templateFonts) {
+                templateFonts.titleSize = newPt;
+                templateFonts.titleSizeManual = true;
+              }
+            }
             targetNode.style.fontSize = `${newPt}pt`;
-            if (titleSize) titleSize.value = String(newPt);
-            if (titleSizeVal) titleSizeVal.textContent = String(newPt);
-            if (previewTitle && previewTitle !== targetNode) previewTitle.style.fontSize = `${newPt}pt`;
+            if (isActiveItem) {
+              if (titleSize) titleSize.value = String(newPt);
+              if (titleSizeVal) titleSizeVal.textContent = String(newPt);
+              syncTitleSizePreview();
+              if (previewTitle && previewTitle !== targetNode) previewTitle.style.fontSize = `${newPt}pt`;
+            }
           } else {
             if (!item.fonts) item.fonts = {};
             item.fontsCustomized = true;
@@ -14404,9 +14432,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
 
           updateBoxPosition();
-          if (typeof onUpdate === 'function') {
-            onUpdate('drag', newPt);
-          }
+          notifyUpdate('drag', newPt);
         }
 
         function onUp(ev) {
@@ -14422,9 +14448,7 @@ document.addEventListener('DOMContentLoaded', () => {
           document.body.style.userSelect = '';
 
           scheduleSessionSave();
-          if (typeof onUpdate === 'function') {
-            onUpdate('done');
-          }
+          notifyUpdate('done');
           updateBoxPosition();
         }
 
@@ -14519,7 +14543,8 @@ document.addEventListener('DOMContentLoaded', () => {
       bindEditable(tElem, 'title', (val) => {
         const cleanVal = val.replace(/[\r\n]+/g, ' ');
         item.title = cleanVal;
-        if (origIndex === activePreviewIndex) {
+        if (!isMultiModeNow() && itemsData[0]) itemsData[0].title = cleanVal;
+        if (origIndex === activePreviewIndex || !isMultiModeNow()) {
           if (inputTitle) inputTitle.value = cleanVal;
           const sTitle = document.getElementById('beerSidebarTitle');
           if (sTitle && sTitle.value !== cleanVal) sTitle.value = cleanVal;
@@ -14530,13 +14555,20 @@ document.addEventListener('DOMContentLoaded', () => {
             autoGrowTextarea(inp);
           }
         });
-        const tf = templateFonts || {};
-        const family = fontOf(item, 'titleFont', tf.titleFont || titleFont.value);
-        const weight = fontOf(item, 'titleWeight', tf.titleWeight || titleWeight.value);
-        const fit = fitTitleSize(cleanVal, family, weight);
-        if (fit != null) {
-          item.titleSize = fit;
-          tElem.style.fontSize = `${fit}pt`;
+        const isManual = isMultiModeNow()
+          ? !!item.titleSizeManual
+          : !!(templateFonts && templateFonts.titleSizeManual);
+        if (!isManual) {
+          const tf = templateFonts || {};
+          const family = fontOf(item, 'titleFont', tf.titleFont || titleFont.value);
+          const weight = fontOf(item, 'titleWeight', tf.titleWeight || titleWeight.value);
+          const fit = fitTitleSize(cleanVal, family, weight, origIndex);
+          if (fit != null) {
+            item.titleSize = fit;
+            if (item.fonts) item.fonts.titleSize = fit;
+            if (!isMultiModeNow() && templateFonts) templateFonts.titleSize = fit;
+            tElem.style.fontSize = `${fit}pt`;
+          }
         }
         syncRowExtent(origIndex);
         updateItemsStatsBadge();
@@ -14660,8 +14692,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (isBeer) {
       setupCard2DTransform(cloned, item, (action, val) => {
+        if (!isMultiModeNow() && itemsData[0]) {
+          itemsData[0].titleScaleX = item.titleScaleX;
+          itemsData[0].priceScaleX = item.priceScaleX;
+          itemsData[0].titleSize = item.titleSize;
+          itemsData[0].titleSizeManual = item.titleSizeManual;
+          if (item.fonts) {
+            itemsData[0].fonts = Object.assign({}, item.fonts);
+            itemsData[0].fontsCustomized = item.fontsCustomized;
+          }
+        }
         if (action === 'done') {
           syncRowExtent(origIndex);
+          if (origIndex === activePreviewIndex || !isMultiModeNow()) {
+            syncFontControlsToContext();
+            updatePreview();
+          } else {
+            scheduleSessionSave();
+          }
         }
       });
     }
@@ -15974,6 +16022,7 @@ document.addEventListener('DOMContentLoaded', () => {
       titleFont: state.titleFont || "Arial, sans-serif",
       titleColor: state.titleColor || '#ffffff',
       titleSize: state.titleSize || 13,
+      titleSizeManual: !!state.titleSizeManual,
       titleWeight: state.titleWeight || '800',
       titleItalic: !!state.titleItalic,
       titleAlign: state.titleAlign || 'center',
@@ -16204,6 +16253,7 @@ document.addEventListener('DOMContentLoaded', () => {
       titleFont: tf.titleFont,
       titleColor: tf.titleColor,
       titleSize: tf.titleSize,
+      titleSizeManual: !!tf.titleSizeManual,
       titleWeight: tf.titleWeight,
       titleItalic: !!tf.titleItalic,
       titleAlign: tf.titleAlign,
@@ -17046,6 +17096,8 @@ document.addEventListener('DOMContentLoaded', () => {
       // Ручное изменение кегля — блокируем автоподгон для этого ценника.
       if (isTitleSizeEvent) it.titleSizeManual = true;
     } else {
+      const prevManual = !!(templateFonts && templateFonts.titleSizeManual);
+      snap.titleSizeManual = isTitleSizeEvent ? true : prevManual;
       templateFonts = snap;
       if (isMultiModeNow()) {
         const it = itemsData[activePreviewIndex];
@@ -17205,6 +17257,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (isMultiMode) {
         const it = itemsData[activePreviewIndex];
         if (it) delete it.titleSizeManual;
+      } else if (templateFonts) {
+        delete templateFonts.titleSizeManual;
       }
       refitActiveTitle(true);
       if (typeof showToast === 'function') {
@@ -17883,17 +17937,19 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }
 
-        // Автоподбор шрифта на лету
-        const family = titleFont ? titleFont.value : '';
-        const weight = titleWeight ? titleWeight.value : '800';
-        const fit = fitTitleSize(val, family, weight);
-        if (fit != null) {
-          itemsData[activePreviewIndex].titleSize = fit;
-          if (itemsData[activePreviewIndex].fonts) itemsData[activePreviewIndex].fonts.titleSize = fit;
-          previewTitle.style.fontSize = `${fit}pt`;
-          if (titleSize) titleSize.value = String(fit);
-          if (titleSizeVal) titleSizeVal.textContent = String(fit);
-          syncTitleSizePreview();
+        // Автоподбор шрифта на лету (только если размер не был зафиксирован вручную)
+        if (!itemsData[activePreviewIndex].titleSizeManual) {
+          const family = titleFont ? titleFont.value : '';
+          const weight = titleWeight ? titleWeight.value : '800';
+          const fit = fitTitleSize(val, family, weight, activePreviewIndex);
+          if (fit != null) {
+            itemsData[activePreviewIndex].titleSize = fit;
+            if (itemsData[activePreviewIndex].fonts) itemsData[activePreviewIndex].fonts.titleSize = fit;
+            previewTitle.style.fontSize = `${fit}pt`;
+            if (titleSize) titleSize.value = String(fit);
+            if (titleSizeVal) titleSizeVal.textContent = String(fit);
+            syncTitleSizePreview();
+          }
         }
 
         // Синхронизация прогрессивного списка строк
@@ -17909,15 +17965,17 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }
 
-        const family = titleFont ? titleFont.value : '';
-        const weight = titleWeight ? titleWeight.value : '800';
-        const fit = fitTitleSize(val, family, weight);
-        if (fit != null) {
-          templateFonts = Object.assign({}, templateFonts, { titleSize: fit });
-          previewTitle.style.fontSize = `${fit}pt`;
-          if (titleSize) titleSize.value = String(fit);
-          if (titleSizeVal) titleSizeVal.textContent = String(fit);
-          syncTitleSizePreview();
+        if (!(templateFonts && templateFonts.titleSizeManual)) {
+          const family = titleFont ? titleFont.value : '';
+          const weight = titleWeight ? titleWeight.value : '800';
+          const fit = fitTitleSize(val, family, weight);
+          if (fit != null) {
+            templateFonts = Object.assign({}, templateFonts, { titleSize: fit });
+            previewTitle.style.fontSize = `${fit}pt`;
+            if (titleSize) titleSize.value = String(fit);
+            if (titleSizeVal) titleSizeVal.textContent = String(fit);
+            syncTitleSizePreview();
+          }
         }
         checkAutoBgForSingleMode(val);
         if (isBeerA5Active()) {
@@ -18358,7 +18416,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (titleSizeVal) titleSizeVal.textContent = String(val);
         syncTitleSizePreview();
 
-        if (templateFonts) templateFonts.titleSize = val;
+        if (templateFonts) {
+          templateFonts.titleSize = val;
+          templateFonts.titleSizeManual = true;
+        }
         const isMulti = (typeof isMultiModeNow === 'function') ? isMultiModeNow() : false;
         if (isMulti && itemsData && itemsData[activePreviewIndex]) {
           const act = itemsData[activePreviewIndex];
@@ -18370,7 +18431,7 @@ document.addEventListener('DOMContentLoaded', () => {
           act.titleSizeManual = true;
         }
         if (previewTitle) previewTitle.style.fontSize = `${val}pt`;
-        onFontInputChange();
+        onFontInputChange({ target: titleSize });
       } else if (currentTargetKind === 'price') {
         const val = Math.max(8, Math.min(150, Math.round(num)));
         if (priceSize) priceSize.value = String(val);
@@ -20435,6 +20496,7 @@ document.addEventListener('DOMContentLoaded', () => {
       e.stopPropagation();
       const it = itemsData[activePreviewIndex];
       if (it) delete it.titleSizeManual;
+      if (templateFonts) delete templateFonts.titleSizeManual;
       refitActiveTitle(true);
       autoFitFontSize();
       checkTextOverflow();
