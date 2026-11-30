@@ -6201,6 +6201,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (t.includes('bayreuth') || t.includes('байройт') || t.includes('байрейт')) return 'images/beer/Bayreuther_Hell.jpg';
       if (t.includes('4brewers') || t.includes('4 brewers') || t.includes('хефевайцен')) return 'images/beer/4BREWERS_Hefeweizen.jpg';
       if (t.includes('гласност') || t.includes('glasnost')) return 'images/beer/Glasnost_IPA.jpg';
+      if (t.includes('double tree') || t.includes('дабл три')) return 'images/beer/Double_Tree_Sidr_Yablochnyj.jpg';
       return '';
     }
   }
@@ -7572,6 +7573,19 @@ document.addEventListener('DOMContentLoaded', () => {
       beerStyle: 'Медовуха',
       composition: 'СОСТАВ: вода, медовосахорная основа, сок граната, сок малины, корня черной моркови',
       beerPhoto: 'White_Phoenix_Granat_Malina.jpg'
+    },
+    {
+      title: 'Double Tree Сидр Яблочный',
+      category: 'Сидр/Медовуха',
+      categories: ["Сидр/Медовуха"],
+      price: '',
+      beerStrength: '5,9%',
+      beerBitterness: '-',
+      beerDensity: '-',
+      beerType: '-',
+      beerStyle: 'Сидр',
+      composition: 'СОСТАВ: вода, яблочный сок, дрожжи',
+      beerPhoto: 'Double_Tree_Sidr_Yablochnyj.jpg'
     }
   ];
   let beerCatalog = loadBeerCatalog();
